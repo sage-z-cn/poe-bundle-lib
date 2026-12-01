@@ -14,6 +14,11 @@ export {
 
 // Bundle
 export { Bundle } from './Bundle.js';
+export { BundleReader } from './BundleReader.js';
+
+// 全文搜索
+export { searchIndex, DEFAULT_TEXT_EXTENSIONS } from './search.js';
+export type { SearchOptions, SearchHit, SearchResult } from './search.js';
 
 // Records
 export { BundleRecord } from './records/BundleRecord.js';

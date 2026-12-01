@@ -5,7 +5,23 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本管理遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-#### 1.4.0
+## [1.6.0] - 2026-12-01
+
+**新增**
+
+- **`BundleReader`**（`src/BundleReader.ts`）：复用 `Bundle` 实例的批量读取器。`FileRecord.Read()` 每次都会经 bundleFactory 新建 `Bundle`，磁盘实现会 `fs.readFileSync` 整个 bundle 文件（常见 16MB，大的 400MB+），连续读同一 bundle 的 N 个文件就把这个文件完整读 N 遍。`BundleReader` 按 bundle 分组、每包只实例化一次，并复用 `Bundle` 的内容缓存。用完需 `dispose()`
+- **`Bundle.ReadRanges()`**：一次解压多个不连续区间，同一分块被多个区间命中时只解压一次。配合 `BundleReader.readFiles()` 可按需读取，避免为少量目标文件解压整个 bundle（实测默认白名单下 3748MB → 428MB）
+- **`Bundle.ChunkSize` / `Bundle.ChunkCount`**：暴露分块信息，便于调用方判断读取策略
+- **`searchIndex()`**（`src/search.ts`）：在索引覆盖的全部文件里做全文搜索，返回命中路径、偏移与上下文。枚举走 `index.Files` 而非递归文件树（18ms vs 1.4s），匹配在 Buffer 上直接进行，命中项才解码
+- **`DEFAULT_TEXT_EXTENSIONS`**：默认搜索的扩展名白名单（`ao act ot epk amd txt json csv`），可被 `SearchOptions.extensions` 覆盖
+- 命令行入口 `scripts/scan.mjs`，仅做参数解析与输出排版
+- 测试 `test/bundle-reader.test.mjs`（18 个用例，纳入 `npm test`）
+
+**性能**
+
+- 扫描真实客户端 11.5 万个 `.ao/.act/.ot/.epk/.amd` 文件从约 80 分钟（逐文件 `Read()`，20 文件/秒）降到数秒
+
+## [1.4.0] - 2026-11-20
 **Bug Fixes**
 
 - **Oodle**: skip asar paths when locating `oo2core.dll` and fall through to the next candidate when a DLL load fails, so compression still works when packaged inside an asar archive

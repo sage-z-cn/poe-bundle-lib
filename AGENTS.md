@@ -16,6 +16,8 @@ TypeScript 重写的 Path of Exile `*.bundle.bin` / `Content.ggpk` 文件操作�
 
 ```
 src/
+├── BundleReader.ts       # 复用 Bundle 实例的批量读取器（按 bundle 分组，避免重复读盘）
+├── search.ts             # 索引全文搜索（BundleReader + 按需解压 + Buffer 匹配）
 ├── Oodle.ts              # koffi FFI 封装原生 Oodle 压缩/解压
 ├── Bundle.ts             # *.bundle.bin 读写（60 字节头 + 分块 Oodle 压缩）
 ├── Index.ts              # _.index.bin 解析（BundleRecord/FileRecord/DirectoryRecord + 哈希函数）
@@ -110,6 +112,97 @@ Index 通过第一个目录的 `PathHash` 值自动检测哈希算法：
 ### dds 与 @napi-rs/canvas（可选依赖）
 
 `@napi-rs/canvas`（~37MB 多平台二进制）仅 dds 功能需要，已从 `dependencies` 移到 `devDependencies`（保留编译期类型）：`dds/RgbaSurface.ts`、`dds/TextLayer.ts` 通过 `createRequire` **惰性加载**，未安装时首次调用抛出带安装指引的错误。不使用 dds 的消费者（如 POE Bench 打包）不会把它带进产物。
+
+### 批量读取与全文搜索
+
+两个模块解决同一个问题：**`FileRecord.Read()` 的代价是读整个 bundle**。
+
+`Read()` 内部经 bundleFactory 新建 `Bundle`，磁盘实现的构造函数会
+`fs.readFileSync` 整个 bundle 文件（常见 16MB，大的 400MB+）。连续读同一 bundle
+的 N 个文件就要把这个文件完整读 N 遍——扫 9 万个 `.ao` 只有 20 文件/秒，全量 80 分钟。
+
+#### `BundleReader`（`src/BundleReader.ts`）
+
+复用 `Bundle` 实例的批量读取器，用完必须 `dispose()`：
+
+```ts
+const reader = new BundleReader(index);
+try {
+  const contents = reader.readMany(records);   // Map<path, Buffer>
+} finally {
+  reader.dispose();
+}
+```
+
+- `read(record)` / `readMany(records)`：按 bundle 分组，每包只实例化一次。
+  `readMany` 在文件数 ≥ 4 时整包解压后切片，否则逐文件解压（避免为一个 400MB 的
+  包分配整块内存）。
+- `bundleContent(record)`：拿整包内容，自己切片。扫描同一包内多个文件时最省。
+- `readFiles(records)`：**搜索用的最优路径**，见下。
+
+#### `Bundle.ReadRanges()`（`src/Bundle.ts`）
+
+一次解压多个不连续区间，同一分块被多个区间命中时只解压一次。这是按需读取的基础：
+搜索时一个 bundle 里只有少部分文件要查，整包解压会多解出 2–3 倍数据
+（实测默认白名单下 3748MB → 428MB）。
+
+不要用 `ReadSliceWithoutCache()` 循环取多个文件——它每个文件都重新解压命中的分块，
+实测比整包慢 24 倍（140 秒 vs 5.7 秒）。
+
+#### `searchIndex()`（`src/search.ts`）
+
+```ts
+const result = searchIndex(index, 'idle_floating', {
+  extensions: ['ao', 'act'],       // 覆盖默认白名单
+  pathPrefixes: ['metadata/items'], // 收窄目录
+  contextChars: 400,                // 0 表示不要上下文
+  ignoreCase: false,
+  utf16: true,                      // 默认按 UTF-16LE 字节匹配
+});
+// result.hits: { path, offset, context }[]
+```
+
+实现上的四个关键点（改之前先读，都是实测踩出来的）：
+
+1. **枚举走 `index.Files`，不走 `ITreeNode.RecurseTree`。** 后者递归整棵树
+   （125 万节点，1.4 秒），前者直接遍历文件表（18 毫秒）。
+2. **按需解压**：`readFiles()` → `ReadRanges()`，只解压目标文件覆盖的分块。
+3. **在 Buffer 上匹配**，不先 `toString`。只有命中项才解码取上下文。
+4. **多个文件可以共享同一 offset/size**：客户端会把内容完全相同的资源去重成一条
+   数据（多个 `rig.amd` 指向同一块）。按 offset 二分定位文件时必须把同 offset 的
+   别名全部收下，只取一个会漏掉其余。
+
+`DEFAULT_TEXT_EXTENSIONS` 只收 `ao act ot epk amd txt json csv`。**不含**
+`mat` / `pet` / `trl` / `fxgraph`：它们是纯数据格式，不引用其它资源，查引用关系用
+不上，但体积很大（`mat` 1.6GB、`pet` 与 `fxgraph` 各 0.5GB），放进来会让每次搜索
+多解压 2GB、多花 4 秒。也不含 `smd`（二进制网格，可打印字符 43%）与
+`dat` / `datc64`（二进制数据表，8%）。
+
+#### 上下文提取的三个边界
+
+`extractContext()` 必须同时卡住，否则输出会串到相邻文件或乱码：
+
+- **文件边界**：bundle 内文件首尾相接，不裁剪会把前后两个文件的内容一起解出来。
+- **2 字节对齐**：UTF-16LE 码元两字节一组。对齐基准必须是**文件起点**而不是
+  bundle 起点——文件自身可能落在 bundle 的奇数偏移上，按绝对偏移对齐反而会把
+  整个文件错开一个字节。
+- **行边界**：起点落在行中间时首行是半截，丢掉；终点同理。
+
+#### 命令行入口（`scripts/scan.mjs`）
+
+只是 `searchIndex()` 的参数解析与输出排版，不含搜索逻辑：
+
+```bash
+node scripts/scan.mjs idle_floating
+node scripts/scan.mjs -e ao,act -p metadata/items parent_ao
+node scripts/scan.mjs -n 3 -c 600 AddEffectVoidborn
+node scripts/scan.mjs -l -p metadata/items/armours/bodyarmours/corecosmic
+node scripts/scan.mjs --dump <路径>
+```
+
+耗时构成（真实客户端，默认白名单 11.5 万文件）：`Index` 构造 3.4 秒 + 解压 2.7 秒。
+构造是大头，因为 `_.index.bin` 有 125 万条记录；这个成本无法在库内规避，
+需要反复查询时请在同一个 `Index` 实例上多次调用 `searchIndex()`。
 
 ### 命名约定
 

@@ -1,6 +1,6 @@
 {
   "name": "poe-bundle-lib",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "description": "Library for *.bundle.bin and Content.ggpk files of Path of Exile (Rewrite of LibGGPK3/LibBundle3)",
   "type": "module",
   "main": "dist/main.js",
@@ -53,7 +53,7 @@
   "scripts": {
     "build": "tsc",
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
-    "test": "node test/index-writeback.test.mjs && node test/dds.test.mjs",
+    "test": "node test/index-writeback.test.mjs && node test/bundle-reader.test.mjs && node test/dds.test.mjs",
     "test:real": "node test/real-client.test.mjs",
     "prepublishOnly": "npm run build",
     "release": "npm run build && npm publish"

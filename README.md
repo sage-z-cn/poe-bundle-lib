@@ -45,6 +45,52 @@ index.Save();
 index.Dispose();
 ```
 
+### Batch Reading
+
+`FileRecord.Read()` creates a fresh `Bundle` each call, and the disk-backed factory
+reads the whole bundle file (often 16 MB, up to 400 MB+) — so reading N files from
+the same bundle reads that file N times. Use `BundleReader` to reuse one `Bundle`
+per bundle:
+
+```ts
+import { Index, BundleReader } from 'poe-bundle-lib';
+
+const index = new Index('path/to/Bundles2/_.index.bin');
+const reader = new BundleReader(index);
+try {
+  // Grouped by bundle internally; each bundle is opened once
+  const contents = reader.readMany(['metadata/items/a.ao', 'metadata/items/b.ao']
+    .map(p => index.TryGetFile(p))
+    .filter(Boolean));
+  for (const [filePath, buffer] of contents) console.log(filePath, buffer.length);
+} finally {
+  reader.dispose();  // required — releases cached bundle contents
+}
+```
+
+### Full-Text Search
+
+`searchIndex()` scans file contents without decompressing bundles that aren't needed.
+
+```ts
+import { Index, searchIndex } from 'poe-bundle-lib';
+
+const index = new Index('path/to/Bundles2/_.index.bin');
+const result = searchIndex(index, 'PlayAdditiveAnimation', {
+  extensions: ['ao', 'act'],
+  pathPrefixes: ['metadata/items'],
+  contextChars: 400,
+});
+
+for (const hit of result.hits) {
+  console.log(hit.path, hit.offset);
+  console.log(hit.context);
+}
+```
+
+`DEFAULT_TEXT_EXTENSIONS` is the default extension whitelist. Matching is done on
+UTF-16LE bytes (no decode) unless `utf16: false` or `ignoreCase: true` is set.
+
 ### Content.ggpk Mode
 
 Choose a different entry point depending on whether the GGPK contains a `Bundles2/` directory.
