@@ -72,6 +72,7 @@ index.Dispose();
 ### Bundle 写入流程（FileRecord.Write）
 
 FileRecord 写入是批量延迟的：
+
 1. `Write()` 调用 `Index.GetBundleToWrite()` 获取或创建 `LibGGPK3/N` custom bundle
 2. 数据追加到 `_BundleStreamToWrite`（内存缓冲区）
 3. 缓冲区满（>= `MaxBundleSize`，默认 200MB）时自动 `Save()`
@@ -106,6 +107,7 @@ ggpk.Dispose();  // 自动 saveIndex() + Index.Dispose() + GGPK.dispose()
 ### MurmurHash64A 与 FNV1a64Hash
 
 Index 通过第一个目录的 `PathHash` 值自动检测哈希算法：
+
 - `0xF42A94E69CFF42FEn` → MurmurHash64A（新版，**先转小写**）
 - `0x07E47507B4A92E53n` → FNV1a64Hash（旧版）
 
@@ -188,19 +190,9 @@ const result = searchIndex(index, 'idle_floating', {
   整个文件错开一个字节。
 - **行边界**：起点落在行中间时首行是半截，丢掉；终点同理。
 
-#### 命令行入口（`scripts/scan.mjs`）
+#### 耗时构成
 
-只是 `searchIndex()` 的参数解析与输出排版，不含搜索逻辑：
-
-```bash
-node scripts/scan.mjs idle_floating
-node scripts/scan.mjs -e ao,act -p metadata/items parent_ao
-node scripts/scan.mjs -n 3 -c 600 AddEffectVoidborn
-node scripts/scan.mjs -l -p metadata/items/armours/bodyarmours/corecosmic
-node scripts/scan.mjs --dump <路径>
-```
-
-耗时构成（真实客户端，默认白名单 11.5 万文件）：`Index` 构造 3.4 秒 + 解压 2.7 秒。
+真实客户端，默认白名单 11.5 万文件：`Index` 构造 3.4 秒 + 解压 2.7 秒。
 构造是大头，因为 `_.index.bin` 有 125 万条记录；这个成本无法在库内规避，
 需要反复查询时请在同一个 `Index` 实例上多次调用 `searchIndex()`。
 

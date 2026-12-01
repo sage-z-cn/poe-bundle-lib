@@ -14,7 +14,6 @@
 - **`Bundle.ChunkSize` / `Bundle.ChunkCount`**：暴露分块信息，便于调用方判断读取策略
 - **`searchIndex()`**（`src/search.ts`）：在索引覆盖的全部文件里做全文搜索，返回命中路径、偏移与上下文。枚举走 `index.Files` 而非递归文件树（18ms vs 1.4s），匹配在 Buffer 上直接进行，命中项才解码
 - **`DEFAULT_TEXT_EXTENSIONS`**：默认搜索的扩展名白名单（`ao act ot epk amd txt json csv`），可被 `SearchOptions.extensions` 覆盖
-- 命令行入口 `scripts/scan.mjs`，仅做参数解析与输出排版
 - 测试 `test/bundle-reader.test.mjs`（18 个用例，纳入 `npm test`）
 
 **性能**
