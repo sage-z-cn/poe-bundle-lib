@@ -16,6 +16,19 @@ export interface BundledGGPKOptions {
    * recognized and reused for new writes. Defaults to `LibGGPK3/`.
    */
   customBundleBasePath?: string;
+
+  /**
+   * 外置自定义 bundle 的根目录（通常为 `<游戏目录>/Bundles2`）。
+   * 设置后 `customBundleBasePath` 前缀下的 bundle 读写该目录下的磁盘文件，
+   * 不在 GGPK 的 `Bundles2` 子树中新增/修改节点；未设置时全部写入 GGPK 内部。
+   */
+  externalBundleBaseDirectory?: string;
+
+  /**
+   * 写回 `_.index.bin` 时是否保留该 FileRecord 原有的 SHA256 哈希。
+   * PoE2 官方启动器只核对记录里的哈希值，重算成新内容哈希会被判定不一致而重置补丁。
+   */
+  preserveIndexRecordHash?: boolean;
 }
 
 /**
@@ -43,6 +56,9 @@ export class BundledGGPK extends GGPK {
   /** Reference to the _.index.bin FileRecord in GGPK for writing back changes. */
   private _indexFile: FileRecord;
 
+  /** 写回 _.index.bin 时是否保留记录原有哈希。 */
+  private readonly _preserveIndexRecordHash: boolean;
+
   /**
    * Open a Content.ggpk file and automatically initialize the bundle index.
    *
@@ -58,6 +74,7 @@ export class BundledGGPK extends GGPK {
       const result = this.initIndex(parsePathsInIndex, options);
       this.Index = result.index;
       this._indexFile = result.indexFile;
+      this._preserveIndexRecordHash = options.preserveIndexRecordHash === true;
     } catch (e) {
       this.dispose();
       throw e;
@@ -82,7 +99,10 @@ export class BundledGGPK extends GGPK {
     return {
       index: new Index(data, {
         parsePaths: parsePathsInIndex,
-        bundleFactory: new GGPKBundleFactory(this, bundles2),
+        bundleFactory: new GGPKBundleFactory(this, bundles2, {
+          customBundleBasePath: options.customBundleBasePath,
+          externalBaseDirectory: options.externalBundleBaseDirectory,
+        }),
         customBundleBasePath: options.customBundleBasePath,
       }),
       indexFile,
@@ -95,13 +115,15 @@ export class BundledGGPK extends GGPK {
    *
    * Skipped when the index was never modified ({@link Index.Dirty}), so
    * read-only sessions do not rewrite the (possibly very large) index.
+   * `preserveIndexRecordHash` 开启时传入记录原有哈希，避免 GGPK 记录哈希变化。
    */
   saveIndex(): void {
     if (!this.Index || !this.Index.Dirty) return;
     // Index 的 baseBundle.getFileBuffer() 包含完整压缩后的 index 数据
     const buf = (this.Index as any).baseBundle?.getFileBuffer() as Buffer | undefined;
     if (buf) {
-      this._indexFile.write(buf);
+      const hash = this._preserveIndexRecordHash ? Buffer.from(this._indexFile.hash) : undefined;
+      this._indexFile.write(buf, hash);
       this.Index.MarkClean();
     }
   }

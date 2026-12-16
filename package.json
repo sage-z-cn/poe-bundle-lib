@@ -53,7 +53,7 @@
   "scripts": {
     "build": "tsc",
     "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
-    "test": "node test/index-writeback.test.mjs && node test/bundle-reader.test.mjs && node test/dds.test.mjs",
+    "test": "node test/index-writeback.test.mjs && node test/bundled-external.test.mjs && node test/bundle-reader.test.mjs && node test/dds.test.mjs",
     "test:real": "node test/real-client.test.mjs",
     "prepublishOnly": "npm run build",
     "release": "npm run build && npm publish"
