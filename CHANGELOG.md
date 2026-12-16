@@ -5,6 +5,11 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本管理遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+#### 1.7.0
+**新增**
+
+- **bundled**：自定义 bundle 现可存放在外置存储位置，索引同时保留其记录哈希，确保外置存放后数据仍可正确校验与重新打开
+
 ## [1.6.0] - 2026-12-01
 
 **新增**
