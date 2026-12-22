@@ -31,14 +31,24 @@ export class FileRecord {
    * @param bundle - Optional bundle to read from
    */
   Read(bundle?: Bundle): Buffer {
-    if (bundle) {
-      return bundle.ReadSlice(this.Offset, this.Size);
+    const index = this.BundleRecord.Index;
+    const pendingBundle = index._BundleToWrite;
+    if (pendingBundle && pendingBundle.Record === this.BundleRecord && (!bundle || bundle === pendingBundle)) {
+      // Write redirects the record immediately; the compressed bundle is only
+      // updated on Flush. Read the staging stream, including reused bundle data.
+      const stream = index._BundleStreamToWrite;
+      if (!stream) throw new Error('Pending bundle has no write stream');
+      if (!Number.isSafeInteger(this.Offset) || !Number.isSafeInteger(this.Size)
+        || this.Offset < 0 || this.Size < 0
+        || this.Offset > stream.length || this.Size > stream.length - this.Offset) {
+        throw new RangeError('File range exceeds pending bundle data');
+      }
+      // Callers may mutate the returned bytes without changing a pending write.
+      return Buffer.from(stream.buffer.subarray(this.Offset, this.Offset + this.Size));
     }
 
-    // Try the bundle being written
-    const btw = this.BundleRecord.Index._BundleToWrite;
-    if (btw && btw.Record === this.BundleRecord) {
-      return btw.ReadSliceWithoutCache(this.Offset, this.Size);
+    if (bundle) {
+      return bundle.ReadSlice(this.Offset, this.Size);
     }
 
     const { bundle: b, exception, success } = this.BundleRecord.TryGetBundle();

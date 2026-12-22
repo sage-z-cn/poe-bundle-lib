@@ -213,6 +213,70 @@ test('first Write(): custom bundle is persisted with data (not a 60-byte stub)',
   reopened.Dispose();
 });
 
+test('pending writes: Read sees the latest bytes before Save without exposing the staging buffer', () => {
+  const root = freshDir('pending-read');
+  const idxPath = makeEnv(root, { 'test.txt': Buffer.from('seed'), 'second.bin': Buffer.from('other') });
+  const index = new Index(idxPath);
+  try {
+    const first = index.TryGetFile('test.txt');
+    const second = index.TryGetFile('second.bin');
+    const initial = Buffer.from('first pending replacement');
+    first.Write(initial);
+    check(first.Read().equals(initial), 'new custom bundle reads from pending bytes');
+    check(first.Read(index._BundleToWrite).equals(initial), 'explicit pending bundle reads the same bytes');
+
+    first.Read().fill(0);
+    check(first.Read().equals(initial), 'mutating returned bytes cannot corrupt the staging buffer');
+    second.Write(Buffer.from('second pending replacement'));
+    first.Write(Buffer.from('latest replacement'));
+    check(first.Read().equals(Buffer.from('latest replacement')), 'repeated Write reads the latest replacement');
+    check(second.Read().equals(Buffer.from('second pending replacement')), 'other pending file remains readable');
+
+    const offset = first.Offset;
+    const size = first.Size;
+    first.Offset = index._BundleStreamToWrite.length + 1;
+    assert.throws(() => first.Read(), RangeError, 'out-of-range pending offsets must not be silently clipped');
+    first.Offset = offset;
+    first.Size = index._BundleStreamToWrite.length;
+    assert.throws(() => first.Read(), RangeError, 'out-of-range pending lengths must not be silently clipped');
+    first.Size = size;
+    first.Write(Buffer.alloc(0));
+    check(first.Read().length === 0, 'empty pending file is readable');
+    index.Save();
+  } finally {
+    index.Dispose();
+  }
+  const reopened = new Index(idxPath);
+  try {
+    check(reopened.TryGetFile('test.txt').Read().length === 0, 'empty pending replacement survives Save');
+    check(reopened.TryGetFile('second.bin').Read().equals(Buffer.from('second pending replacement')), 'pending read does not alter saved bytes');
+  } finally {
+    reopened.Dispose();
+  }
+});
+
+test('pending reuse: unchanged files and appended replacements are both readable before Save', () => {
+  const root = freshDir('pending-reuse');
+  const idxPath = makeEnv(root, { 'test.txt': Buffer.from('seed-a'), 'second.bin': Buffer.from('seed-b') });
+  const seeded = new Index(idxPath);
+  seeded.TryGetFile('test.txt').Write(Buffer.from('saved-a'));
+  seeded.TryGetFile('second.bin').Write(Buffer.from('saved-b'));
+  seeded.Save();
+  seeded.Dispose();
+
+  const index = new Index(idxPath);
+  try {
+    const first = index.TryGetFile('test.txt');
+    const second = index.TryGetFile('second.bin');
+    first.Write(Buffer.from('new appended-a'));
+    check(first.Read().equals(Buffer.from('new appended-a')), 'reused bundle reads appended bytes from the staging stream');
+    check(second.Read().equals(Buffer.from('saved-b')), 'reused bundle retains readable unchanged bytes');
+    index.Save();
+  } finally {
+    index.Dispose();
+  }
+});
+
 test('MaxBundleSize split: multiple custom bundles all persist their data', () => {
   const root = freshDir('split');
   const A = Buffer.alloc(3000, 0xAB);
@@ -222,7 +286,9 @@ test('MaxBundleSize split: multiple custom bundles all persist their data', () =
   const index = new Index(idxPath);
   index.MaxBundleSize = 2048;
   index.TryGetFile('test.txt').Write(A); // >= threshold -> auto flush to LibGGPK3/0
+  check(index.TryGetFile('test.txt').Read().equals(A), 'auto-flushed file is readable before index Save');
   index.TryGetFile('second.bin').Write(B); // bundle 0 is full -> new LibGGPK3/1
+  check(index.TryGetFile('second.bin').Read().equals(B), 'new pending bundle after split is readable before Save');
   index.Save();
   index.Dispose();
 
