@@ -31,4 +31,17 @@ export interface IBundleFactory {
    * @returns true if removed, false if not found
    */
   DeleteBundle(bundlePath: string): boolean;
+
+  /**
+   * Whether a bundle file holding data already exists at the given path.
+   *
+   * Used when picking a new custom bundle name: a file left on disk by an
+   * earlier index (e.g. after restoring an index backup) is unknown to the
+   * index but still holds data, so its name must be skipped instead of being
+   * re-created (which would truncate it). A bare empty-header stub (60 bytes)
+   * counts as absent and may be reused.
+   *
+   * @param bundlePath - Relative path ending with ".bundle.bin"
+   */
+  BundleExists?(bundlePath: string): boolean;
 }

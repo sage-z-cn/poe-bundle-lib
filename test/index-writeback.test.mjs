@@ -17,11 +17,15 @@
  *  4. customBundleBasePath option: an existing custom bundle with a
  *     non-default prefix is recognized and reused (BundledGGPK forwards
  *     the same option to Index)
+ *  5. custom bundle naming skips orphaned files on disk that the index
+ *     does not list (regression: after restoring an index backup, the
+ *     name picked from the index alone could be an existing file, and
+ *     CreateBundle truncated it to an empty header)
  *
  * All artifacts go to %TEMP%/opencode (created on demand).
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { performance } from 'node:perf_hooks';
@@ -33,6 +37,7 @@ if (!existsSync(new URL('../dist/Index.js', import.meta.url))) {
 
 const { Index } = await import('../dist/Index.js');
 const { Bundle } = await import('../dist/Bundle.js');
+const { DriveBundleFactory } = await import('../dist/DriveBundleFactory.js');
 
 const TMP = join(tmpdir(), 'opencode');
 mkdirSync(TMP, { recursive: true });
@@ -322,6 +327,75 @@ test('customBundleBasePath: prefixed custom bundle is reused, no LibGGPK3 create
   const reopened = new Index(idxPath, { customBundleBasePath: 'MyBundle' });
   check(reopened.TryGetFile('test.txt').Read().equals(data), 'prefix: round-trip after reopen');
   reopened.Dispose();
+});
+
+test('custom bundle naming: orphaned files on disk are skipped, not truncated', () => {
+  const root = freshDir('orphan-naming');
+  const idxPath = makeEnv(root, { 'test.txt': Buffer.from('seed') });
+  const customDir = join(root, 'Bundles2', 'LibGGPK3');
+  mkdirSync(customDir, { recursive: true });
+  // Leftovers from an earlier index: listed nowhere in _.index.bin, still holding data
+  const orphans = new Map([
+    ['0.bundle.bin', Buffer.alloc(4096, 0xa5)],
+    ['1.bundle.bin', Buffer.alloc(8192, 0x5a)],
+  ]);
+  for (const [name, bytes] of orphans) writeFileSync(join(customDir, name), bytes);
+
+  const index = new Index(idxPath);
+  index.TryGetFile('test.txt').Write(Buffer.from('replacement'));
+  index.Save();
+  index.Dispose();
+
+  for (const [name, bytes] of orphans) {
+    check(readFileSync(join(customDir, name)).equals(bytes), `${name} must be left untouched`);
+  }
+  const used = join(customDir, '2.bundle.bin');
+  check(existsSync(used), 'the first name free on disk (LibGGPK3/2) is used');
+
+  const reopened = new Index(idxPath);
+  check(reopened.TryGetFile('test.txt').Read().equals(Buffer.from('replacement')), 'replacement round-trips');
+  check(reopened.Bundles.some((b) => b.Path === 'LibGGPK3/2.bundle.bin'), 'saved index lists the new bundle only');
+  check(!reopened.Bundles.some((b) => b.Path === 'LibGGPK3/0.bundle.bin' || b.Path === 'LibGGPK3/1.bundle.bin'), 'orphans stay unlisted');
+  reopened.Dispose();
+});
+
+test('custom bundle naming: a bare 60-byte empty-header stub is reused', () => {
+  const root = freshDir('empty-stub-naming');
+  const idxPath = makeEnv(root, { 'test.txt': Buffer.from('seed') });
+  const customDir = join(root, 'Bundles2', 'LibGGPK3');
+  mkdirSync(customDir, { recursive: true });
+  const stub = join(customDir, '0.bundle.bin');
+  writeFileSync(stub, Bundle.createEmpty(null).getFileBuffer());
+  check(statSync(stub).size === 60, 'precondition: stub is an empty header only');
+
+  const index = new Index(idxPath);
+  index.TryGetFile('test.txt').Write(Buffer.from('replacement'));
+  index.Save();
+  index.Dispose();
+
+  check(statSync(stub).size > 60, 'the empty stub is re-initialized in place instead of skipped');
+  const reopened = new Index(idxPath);
+  check(reopened.TryGetFile('test.txt').Read().equals(Buffer.from('replacement')), 'replacement round-trips');
+  reopened.Dispose();
+});
+
+test('CreateBundle: refuses to overwrite a bundle file that holds data', () => {
+  const root = freshDir('create-guard');
+  const bundles2 = join(root, 'Bundles2');
+  mkdirSync(join(bundles2, 'LibGGPK3'), { recursive: true });
+  const factory = new DriveBundleFactory(bundles2);
+  const file = join(bundles2, 'LibGGPK3', '7.bundle.bin');
+  writeFileSync(file, Buffer.alloc(128, 1));
+
+  assert.throws(() => factory.CreateBundle('LibGGPK3/7.bundle.bin'), /LibGGPK3[/\\]7\.bundle\.bin/, 'existing data must not be truncated');
+  check(statSync(file).size === 128, 'existing file is intact after refusal');
+  check(factory.BundleExists('LibGGPK3/7.bundle.bin'), 'BundleExists reports a file that holds data');
+  check(!factory.BundleExists('LibGGPK3/8.bundle.bin'), 'BundleExists is false for a missing file');
+
+  writeFileSync(file, Buffer.alloc(60, 0));
+  check(!factory.BundleExists('LibGGPK3/7.bundle.bin'), 'a bare empty header counts as absent');
+  const header = factory.CreateBundle('LibGGPK3/7.bundle.bin');
+  check(header.length === 60 && statSync(file).size === 60, 'an empty-header leftover is re-initialized');
 });
 
 // ---------- runner ----------

@@ -73,7 +73,7 @@ index.Dispose();
 
 FileRecord 写入是批量延迟的：
 
-1. `Write()` 调用 `Index.GetBundleToWrite()` 获取或创建 `LibGGPK3/N` custom bundle
+1. `Write()` 调用 `Index.GetBundleToWrite()` 获取或创建 `LibGGPK3/N` custom bundle。新名字同时避开索引里的 custom bundle 与磁盘上残留的同名文件（经 `IBundleFactory.BundleExists` 询问工厂）：索引被还原成旧快照后，之前写入的文件仍在磁盘上却不在索引里，只看索引会选中它们并被 `CreateBundle` 截断。只有 60 字节空头的残留可直接复用；`DriveBundleFactory.CreateBundle` / `GGPKBundleFactory.CreateBundle` 遇到已有数据的同名 bundle 直接抛错，不再截断
 2. 数据追加到 `_BundleStreamToWrite`（内存缓冲区）
 3. 缓冲区满（>= `MaxBundleSize`，默认 200MB）时自动 `Save()`
 4. **最终必须调用 `Index.Save()`** 持久化所有变更

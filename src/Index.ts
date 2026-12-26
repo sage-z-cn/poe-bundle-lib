@@ -515,14 +515,24 @@ export class Index {
     }
 
     if (!b) {
-      let bundlePath = this._customBundleBasePath + this.customBundles.length;
-      if (this.customBundles.some(br => br._Path === bundlePath)) {
-        for (let i = 0; i < this.customBundles.length; i++) {
-          if (!this.customBundles.some(br => br._Path === this._customBundleBasePath + i)) {
-            bundlePath = this._customBundleBasePath + i;
-            break;
-          }
+      // 新名字既不能与索引里的 custom bundle 重名，也不能压在磁盘上残留的同名文件上：
+      // 索引被还原成旧快照后，之前写入的 custom bundle 文件仍在磁盘上却不在索引里，
+      // 只看索引选到的「空闲」名字可能正是这些文件，直接创建会把它们截断成空 bundle。
+      const isTaken = (candidate: string): boolean =>
+        this.customBundles.some(br => br._Path === candidate) ||
+        (this.bundleFactory.BundleExists?.(candidate + '.bundle.bin') ?? false);
+      const count = this.customBundles.length;
+      let bundlePath = this._customBundleBasePath + count;
+      if (isTaken(bundlePath)) {
+        // 先补索引内的空号，再从末尾继续向后找
+        let replacement: string | null = null;
+        for (let i = 0; i < count && replacement === null; i++) {
+          if (!isTaken(this._customBundleBasePath + i)) replacement = this._customBundleBasePath + i;
         }
+        for (let i = count + 1; replacement === null && i < count + 1024; i++) {
+          if (!isTaken(this._customBundleBasePath + i)) replacement = this._customBundleBasePath + i;
+        }
+        bundlePath = replacement ?? bundlePath;
       }
       b = this.createBundle(bundlePath);
       this.customBundles.push(b.Record!);

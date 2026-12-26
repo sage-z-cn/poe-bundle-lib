@@ -55,6 +55,9 @@ function removeEmptyParentDirs(startDir: string, stopDir: string): void {
   }
 }
 
+/** An empty bundle file is just its 60-byte header; anything larger holds data. */
+const EMPTY_BUNDLE_HEADER_SIZE = 60;
+
 /**
  * Factory that provides access to bundle files stored inside a GGPK archive.
  *
@@ -133,19 +136,46 @@ export class GGPKBundleFactory implements IBundleFactory {
   }
 
   /**
+   * Whether a bundle holding data already exists at the given path: the external
+   * file in external mode, otherwise the `Bundles2/` node inside the GGPK.
+   * A bare empty-header stub (60 bytes) counts as absent.
+   */
+  BundleExists(bundlePath: string): boolean {
+    const ext = this.externalPath(bundlePath);
+    if (ext) {
+      try {
+        return fs.statSync(ext).size > EMPTY_BUNDLE_HEADER_SIZE;
+      } catch {
+        return false;
+      }
+    }
+    const node = this.bundles2.tryFindNode(bundlePath) as FileRecord | null;
+    return !!node && 'dataLength' in node && node.dataLength > EMPTY_BUNDLE_HEADER_SIZE;
+  }
+
+  /**
    * Create a new bundle file entry inside the GGPK archive.
    *
    * Adds a {@link FileRecord} under `Bundles2/` for the given path.
    * The returned Buffer is empty — the caller is responsible for writing
    * the actual bundle data through {@link Index} / {@link Bundle}.
    * 外置模式下不创建 GGPK 节点，直接返回空 Buffer。
+   * 已有同名 bundle 持有数据时拒绝创建：它可能不在索引里（索引被还原过），
+   * 但数据仍可能被再次还原的索引引用，不能就地覆盖。
    *
    * @param bundlePath - Relative path ending with `.bundle.bin`
    * @returns Empty Buffer (caller handles the write)
    */
   CreateBundle(bundlePath: string): Buffer {
-    if (this.externalPath(bundlePath)) {
+    const ext = this.externalPath(bundlePath);
+    if (ext) {
+      if (this.BundleExists(bundlePath)) {
+        throw new Error(`Refusing to overwrite existing bundle file: ${ext}`);
+      }
       return Buffer.alloc(0);
+    }
+    if (this.BundleExists(bundlePath)) {
+      throw new Error(`Refusing to overwrite existing bundle in ggpk: Bundles2/${bundlePath}`);
     }
     this.bundles2.findOrAddFile(bundlePath);
     return Buffer.alloc(0);

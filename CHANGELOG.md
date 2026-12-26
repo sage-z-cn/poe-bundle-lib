@@ -5,6 +5,12 @@
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本管理遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+**Bug Fixes**
+
+- 新建 custom bundle（`LibGGPK3/N`）选名时同时避开磁盘上残留的同名文件（新增可选的 `IBundleFactory.BundleExists`，`DriveBundleFactory` / `GGPKBundleFactory` 已实现）：索引被还原成旧快照后，之前写入的文件仍在磁盘上却不在索引里，原先只看索引选到的「空闲」名字正是这些文件，`CreateBundle` 会把它们截断成空 bundle。只有 60 字节空头的残留可直接复用；两个内置工厂的 `CreateBundle` 遇到已有数据的同名 bundle 直接抛错
+
 #### 1.7.0
 **新增**
 
